@@ -166,3 +166,25 @@ def test_main_writes_gene_files_and_summary(tmp_path, monkeypatch, chrom):
     assert summary.set_index("gene")["status"].to_dict() == {"GENEA": "ok", "GENEB": "ok"}
     assert summary.set_index("gene")["n_common_vars"].to_dict() == {"GENEA": 1, "GENEB": 0}
 
+
+# ------- test that invalid --biotypes values stop the run
+@pytest.mark.parametrize("biotypes, message", [
+    ("protein-coding", "none of the --biotypes"),   # typo: matches nothing in the file
+    ("",               "--biotypes is empty"),      # empty value
+    ("null",           "--biotypes is empty"),      # what Nextflow passes when the param is null
+], ids=["typo", "empty_string", "null_from_nextflow"])
+def test_invalid_biotypes_stop_the_run(tmp_path, monkeypatch, biotypes, message):
+    exon_file = write_exon_file(tmp_path / "batch.csv", [
+        ("GENEA", "T1", "8", "protein_coding", 100, 200),
+    ])
+    af_file = write_af_file(tmp_path / "TGP_chr8_afs.txt", [(150, 0.3)])
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", [
+        "find_indel_variants.py",
+        "--exon_file", str(exon_file), "--af_file", str(af_file),
+        "--chrom", "8", "--af_limit", "0.1", "--biotypes", biotypes,
+    ])
+
+    with pytest.raises(SystemExit, match=message):
+        main()

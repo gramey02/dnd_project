@@ -99,6 +99,19 @@ def main():
     biotypes = [b.strip() for b in args.biotypes.split(",") if b.strip()]
 
     exons = pd.read_csv(args.exon_file, index_col=0, dtype={"chromosome_name": "str"})
+    # check that biotypes are valid
+    if not biotypes or args.biotypes.strip().lower() in ("null", "none"):
+        sys.exit("ERROR: --biotypes is empty; give a comma-separated list of transcript biotypes")
+
+    present = set(exons["transcript_biotype"].dropna().unique())
+    unknown = [b for b in biotypes if b not in present]
+    if len(unknown) == len(biotypes):
+        sys.exit(f"ERROR: none of the --biotypes {biotypes} appear in {args.exon_file} "
+                 f"(biotypes in the file: {sorted(present)})")
+    if unknown:
+        print(f"Note: biotypes not present in this batch: {unknown}", file=sys.stderr)
+
+    # filter for the current chromosome
     genes = sorted(exons.loc[exons["chromosome_name"] == chrom, "hgnc_symbol"].unique())
     if not genes:
         sys.exit(f"ERROR: no genes on chromosome '{chrom}' in {args.exon_file} "
