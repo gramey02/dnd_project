@@ -21,12 +21,27 @@ workflow {
     
     // find indel (exon disruption) variants, one task per batch
     INDELS_FIND(chrom_batchfile_af)
-    // one item per gene: [gene, strategy, tsv]
-    indel_gene_files = INDELS_FIND.out.gene_files.flatten().map{tsv->[tsv.name.replace('.indels.tsv',''), 'indels', tsv]}
+    INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true,
+                                    skip: 1, sort: true, storeDir: params.outdir)
+    // optional NMD filtering, also one task per batch
+    indel_files = channel.empty()
+    if (params.run_nmd) {
+        INDELS_NMD(INDELS_FIND.out.batch_results)
+        indel_files = INDELS_NMD.out.gene_files
+        // generate summary NMD file
+        INDELS_NMD.out.summary.collectFile(name: 'indels_nmd_summary.tsv', keepHeader: true,
+                                    skip: 1, sort: true, storeDir: params.outdir)
+    } else {
+        indel_files = INDELS_FIND.out.batch_results.map { chrom, exon_batch, tsvs -> tsvs }
+    }
+
+    // one item per gene: [gene, strategy, tsv], whichever branch produced the files
+    indel_gene_files = indel_files
+        .flatten()
+        .map { tsv -> [tsv.name.replaceAll(/\.indels(_nmd)?\.tsv$/, ''), 'indels', tsv] }
     indel_gene_files.view()
-    // combine every batch's summary into one file
-    INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true, skip: 1, sort: true, storeDir: params.outdir)
     
+    //
 
 }
 
@@ -56,11 +71,32 @@ process INDELS_FIND {
     tuple val(chrom), path(exon_batch), path(af_file)
 
     output:
-    path "*.indels.tsv", emit: gene_files
+    tuple val(chrom), path(exon_batch), path("*.indels.tsv"), emit: batch_results
     path "indels_summary.tsv", emit: summary
 
     script:
     """
     find_indel_variants.py --exon_file ${exon_batch} --af_file ${af_file} --chrom ${chrom} --af_limit ${params.af_limit} --biotypes "${params.transcript_biotypes}"
+    """
+}
+
+process INDELS_NMD {
+    label 'python'
+    label 'process_low'
+
+    input:
+    tuple val(chrom), path(exon_batch), path(gene_tsvs)
+
+    output:
+    path "*.indels_nmd.tsv", emit: gene_files
+    path "indels_nmd_summary.tsv", emit: summary
+
+    script:
+    def keep_inconsistent = params.keep_inconsistent ? '--keep_inconsistent' : ''
+    """
+    annotate_nmd.py --exon_file ${exon_batch} --variant_files ${gene_tsvs} --chrom ${chrom} --penultimate_rule ${params.penultimate_rule} --cds_rule ${params.cds_rule} \\
+        --exon_length_rule ${params.exon_length_rule} \\
+        --biotypes "${params.transcript_biotypes}" \\
+        ${keep_inconsistent}
     """
 }
