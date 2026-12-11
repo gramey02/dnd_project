@@ -2,7 +2,7 @@ name: Build container image
 
 on:
   push:
-    branches: [main]
+    branches: [main, nextflow-v2]
     paths:
       - 'Dockerfile'                       # Q1
       - '.github/workflows/docker.yml'
