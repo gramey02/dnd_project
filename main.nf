@@ -25,7 +25,7 @@ workflow {
     indel_gene_files = INDELS_FIND.out.gene_files.flatten().map{tsv->[tsv.name.replace('.indels.tsv',''), 'indels', tsv]}
     indel_gene_files.view()
     // combine every batch's summary into one file
-    INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true, skip: 1, storeDir: params.outdir)
+    INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true, skip: 1, sort: true, storeDir: params.outdir)
     
 
 }
