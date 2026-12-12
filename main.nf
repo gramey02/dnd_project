@@ -19,29 +19,57 @@ workflow {
     chrom_batchfile = batch_files.map{batch_file -> [batch_file.name.tokenize("_")[1], batch_file]}
     chrom_batchfile_af = chrom_batchfile.map{chrom, batch_file -> [chrom, batch_file, file("${params.af_dir}/TGP_${chrom}_afs.txt", checkIfExists: true)]}
     
+    // start an empty channel to hold the per-gene variants (will merge across strategies later)
+    strategy_files = channel.empty()
+
     // find indel (exon disruption) variants, one task per batch
-    INDELS_FIND(chrom_batchfile_af)
-    INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true,
-                                    skip: 1, sort: true, storeDir: params.outdir)
-    // optional NMD filtering, also one task per batch
-    indel_files = channel.empty()
-    if (params.run_nmd) {
-        INDELS_NMD(INDELS_FIND.out.batch_results)
-        indel_files = INDELS_NMD.out.gene_files
-        // generate summary NMD file
-        INDELS_NMD.out.summary.collectFile(name: 'indels_nmd_summary.tsv', keepHeader: true,
-                                    skip: 1, sort: true, storeDir: params.outdir)
-    } else {
-        indel_files = INDELS_FIND.out.batch_results.map { chrom, exon_batch, tsvs -> tsvs }
+    if ('indels' in params.edit_strats){
+        INDELS_FIND(chrom_batchfile_af)
+        INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true,
+                                        skip: 1, sort: true, storeDir: params.outdir)
+        // optional NMD filtering, also one task per batch
+        indel_files = channel.empty()
+        if (params.run_nmd) {
+            INDELS_NMD(INDELS_FIND.out.batch_results)
+            indel_files = INDELS_NMD.out.gene_files
+            // generate summary NMD file
+            INDELS_NMD.out.summary.collectFile(name: 'indels_nmd_summary.tsv', keepHeader: true,
+                                        skip: 1, sort: true, storeDir: params.outdir)
+        } else {
+            indel_files = INDELS_FIND.out.batch_results.map { chrom, exon_batch, tsvs -> tsvs }
+        }
+
+        // one item per gene: [gene, strategy, tsv], whichever branch produced the files
+        indel_gene_files = indel_files
+            .flatten()
+            .map { tsv -> [tsv.name.replaceAll(/\.indels(_nmd)?\.tsv$/, ''), 'indels', tsv] }
+        strategy_files = strategy_files.mix(indel_gene_files)
+    }
+    
+    // find CRISPRoff (epigenetic silencing) variants
+    if ('CRISPRoff' in params.edit_strats){
+        // check that the proper cpg and reference genome files are supplied if CRISPRoff is a strategy being executed
+        if (!params.cpg_file)         error "CRISPRoff needs --cpg_file defined."
+        if (!params.ref_genome_fasta) error "CRISPRoff needs --ref_genome_fasta defined."
+        
+        // run find crisproff variants
+        CRISPROFF_FIND(chrom_batchfile_af, 
+        file(params.cpg_file, checkIfExists: true), 
+        file(params.ref_genome_fasta, checkIfExists: true), 
+        file("${params.ref_genome_fasta}.fai", checkIfExists: true))
+
+        // one item per gene: [gene, strategy, tsv]
+        crisproff_files = CRISPROFF_FIND.out.gene_files.flatten().map { tsv -> [tsv.name.replace('.crisproff.tsv', ''), 'crisproff', tsv] }
+
+        // collect files into one summary file
+        CRISPROFF_FIND.out.summary.collectFile(name: 'crisproff_summary.tsv', keepHeader: true,
+                                        skip: 1, sort: true, storeDir: params.outdir)
+        strategy_files = strategy_files.mix(crisproff_files)
+    
     }
 
-    // one item per gene: [gene, strategy, tsv], whichever branch produced the files
-    indel_gene_files = indel_files
-        .flatten()
-        .map { tsv -> [tsv.name.replaceAll(/\.indels(_nmd)?\.tsv$/, ''), 'indels', tsv] }
-    indel_gene_files.view()
-    
-    //
+    strategy_files.view()
+
 
 }
 
@@ -98,5 +126,30 @@ process INDELS_NMD {
         --exon_length_rule ${params.exon_length_rule} \\
         --biotypes "${params.transcript_biotypes}" \\
         ${keep_inconsistent}
+    """
+}
+
+process CRISPROFF_FIND {
+    label 'python'
+    label 'process_low'
+
+    input:
+    tuple val(chrom), path(exon_batch), path(af_file)
+    path cpg_islands
+    path ref_fasta
+    path ref_fai
+
+    output:
+    path "*.crisproff.tsv",       emit: gene_files
+    path "crisproff_summary.tsv", emit: summary
+
+    script:
+    """
+    find_crisproff_variants.py --exon_file ${exon_batch} --af_file ${af_file} \\
+        --chrom ${chrom} --af_limit ${params.af_limit} \\
+        --cpg_file ${cpg_islands} --ref_genome_fasta ${ref_fasta} \\
+        --promoter_ud ${params.promoter_ud} --promoter_dd ${params.promoter_dd} \\
+        --intersection ${params.intersection} --gc_threshold ${params.gc_threshold} \\
+        --use_islands ${params.use_islands} --biotypes "${params.transcript_biotypes}"
     """
 }
