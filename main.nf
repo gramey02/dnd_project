@@ -5,6 +5,12 @@
 // workflow block
 workflow {
 
+    // check which edit strategies are running
+    println "edit_strats = ${params.edit_strats} (${params.edit_strats.getClass().simpleName})"
+
+    // format edit strategies correctly for boolean checks
+    edit_strats = params.edit_strats.toString().split(',').collect { it.trim() }
+
     // check that the exon file parameter is set
     if (!params.exon_file) {
         error "Missing required parameter: --exon_file (or use a profile that sets it, e.g. -profile wynton)"
@@ -23,7 +29,7 @@ workflow {
     strategy_files = channel.empty()
 
     // find indel (exon disruption) variants, one task per batch
-    if ('indels' in params.edit_strats){
+    if ('indels' in edit_strats){
         INDELS_FIND(chrom_batchfile_af)
         INDELS_FIND.out.summary.collectFile(name: 'indels_summary.tsv', keepHeader: true,
                                         skip: 1, sort: true, storeDir: params.outdir)
@@ -47,7 +53,7 @@ workflow {
     }
     
     // find CRISPRoff (epigenetic silencing) variants
-    if ('CRISPRoff' in params.edit_strats){
+    if ('CRISPRoff' in edit_strats){
         // check that the proper cpg and reference genome files are supplied if CRISPRoff is a strategy being executed
         if (!params.cpg_file)         error "CRISPRoff needs --cpg_file defined."
         if (!params.ref_genome_fasta) error "CRISPRoff needs --ref_genome_fasta defined."
