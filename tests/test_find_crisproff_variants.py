@@ -31,10 +31,17 @@ def write_af_file(path, rows):
 
 
 def write_cpg_file(path, islands):
-    """Write a minimal CpG island file from (chrom, start, end) tuples."""
+    """Write a minimal CpG island file from (chrom, start, end) tuples.
+
+    The real file has a header line (cpgIslandExt.chrom, ...), so this writes
+    one too — otherwise the tests exercise a parsing path the pipeline never takes.
+    """
     rows = [[c, s, e, f"CpG:{i}", e - s, 10, 10, 10, 70, 0.9]
             for i, (c, s, e) in enumerate(islands)]
-    pd.DataFrame(rows).to_csv(path, sep="\t", header=False, index=False)
+    header = ["cpgIslandExt." + c for c in
+              ["chrom", "chromStart", "chromEnd", "name", "length",
+               "cpgNum", "gcNum", "perCpg", "perGc", "obsExp"]]
+    pd.DataFrame(rows, columns=header).to_csv(path, sep="\t", index=False)
     return path
 
 

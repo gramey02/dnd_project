@@ -132,7 +132,11 @@ def main():
 
     transcripts = transcript_table(args.exon_file, chrom, biotypes)
 
-    cpg = pd.read_table(args.cpg_file, names=CPG_COLUMNS, header=None)
+    cpg = pd.read_table(args.cpg_file, header=0, names=CPG_COLUMNS)
+    for col in ("chromStart", "chromEnd"):
+        if not pd.api.types.is_numeric_dtype(cpg[col]):
+            sys.exit(f"ERROR: {args.cpg_file} column {col} is not numeric; "
+                     f"is the header line being read as data?")
     cpg = cpg[cpg["chrom"] == f"chr{chrom}"]
 
     common_positions = load_common_variants(args.af_file, args.af_limit)
