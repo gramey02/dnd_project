@@ -98,6 +98,10 @@ def main():
     chrom = args.chrom.removeprefix("chr")              # exon file uses 8, not chr8
     biotypes = [b.strip() for b in args.biotypes.split(",") if b.strip()]
 
+    # check input validity
+    if args.af_limit<0 or args.af_limit>0.5:
+        sys.exit(f"--af_limit (Minor allele frequency threshold) must be between 0-0.5 (inclusive), got {args.af_limit}.")
+
     exons = pd.read_csv(args.exon_file, index_col=0, dtype={"chromosome_name": "str"})
     # check that biotypes are valid
     if not biotypes or args.biotypes.strip().lower() in ("null", "none"):
