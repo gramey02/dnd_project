@@ -74,6 +74,20 @@ workflow {
     
     }
 
+    // find base edit variants
+    if ('base_edits' in edit_strats){
+        // run find base edit variants
+        BASE_EDITS_FIND(chrom_batchfile_af)
+        // one item per gene: [gene, strategy, tsv]
+        base_edit_files = BASE_EDITS_FIND.out.gene_files.flatten().map { tsv -> [tsv.name.replace('.base_edits.tsv', ''), 'base_edits', tsv] }
+        // collect summary files
+        BASE_EDITS_FIND.out.base_editor_metadata.collectFile(name: 'base_edits_variants.tsv', keepHeader: true, skip: 1, sort: true, storeDir: params.outdir)
+        BASE_EDITS_FIND.out.per_gene_summary.collectFile(name: 'base_edits_summary.tsv', keepHeader: true, skip:1, sort: true, storeDir: params.outdir)
+
+        strategy_files = strategy_files.mix(base_edit_files)
+    }
+
+    // combine output channels from all edit strategies that ran
     strategy_files.view()
 
 
@@ -158,4 +172,31 @@ process CRISPROFF_FIND {
         --intersection ${params.intersection} --gc_threshold ${params.gc_threshold} \\
         --use_islands ${params.use_islands} --biotypes "${params.transcript_biotypes}"
     """
+}
+
+process BASE_EDITS_FIND {
+    label 'python'
+    label 'process_low'
+
+    input:
+    tuple val(chrom), path(exon_batch), path(af_file)
+
+    output:
+    path "*.base_edits.tsv", emit: gene_files
+    path "base_edits_variants.tsv", emit: base_editor_metadata
+    path "base_edits_summary.tsv", emit: per_gene_summary
+
+    script:
+    """
+    find_base_edit_variants.py --exon_file ${exon_batch} --af_file ${af_file} \\
+        --chrom ${chrom} --af_limit ${params.af_limit} --biotypes "${params.transcript_biotypes}" \\
+        --acceptor_snp_region "${params.acceptor_snp_region}" --donor_snp_region "${params.donor_snp_region}" --base_editor "${params.base_editor}"
+    """
+}
+
+process EXCISIONS_FIND {
+    label 'python'
+    label 'process_single'
+
+    
 }
