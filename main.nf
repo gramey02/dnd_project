@@ -87,6 +87,44 @@ workflow {
         strategy_files = strategy_files.mix(base_edit_files)
     }
 
+    // find excision variants
+    if ('excision' in edit_strats){
+
+        // The GTF is only needed when we trim windows around neighboring genes.
+        if (params.filter_out_nearby_genes && !params.gene_body_file) {
+            error "Excision with filter_out_nearby_genes = true needs --gene_body_file defined."
+        }
+        if (params.filter_out_nearby_genes) {
+            // parse the annotation once; storeDir keeps it across runs
+            EXCISION_GENE_BODIES(file(params.gene_body_file, checkIfExists: true))
+            gene_bodies = EXCISION_GENE_BODIES.out.gene_bodies
+        } else {
+            // no trimming: hand the window step an empty placeholder so one
+            // process block covers both cases
+            gene_bodies = file("${projectDir}/assets/NO_FILE", checkIfExists: true)
+        }
+
+        // one task per batch: compute each gene's excision window
+        EXCISION_WINDOWS(chrom_batchfile, gene_bodies, file(params.exon_file, checkIfExists: true))
+        excision_windows = EXCISION_WINDOWS.out.windows
+        excision_windows.map { chrom, exon_batch, tsv -> tsv }.collectFile(name: 'excision_windows.tsv', keepHeader: true, skip: 1, sort: true, storeDir: params.outdir)
+        // attach each batch's AF file to its own window file
+        excision_windows_af = excision_windows.map { chrom, exon_batch, windows -> [chrom, windows, file("${params.af_dir}/TGP_${chrom}_afs.txt", checkIfExists: true)] }
+        // now find the variants in each of these windows
+        EXCISION_FIND(excision_windows_af)
+        EXCISION_FIND.out.summary.collectFile(name: 'excision_variants_summary.tsv', keepHeader: true, skip:1, sort: true, storeDir: params.outdir)
+        // one item per gene: [gene, strategy, tsv]
+        excision_files = EXCISION_FIND.out.gene_files.flatten().map { tsv -> [tsv.name.replace('.window_vars.tsv', ''), 'excision', tsv] }
+
+        // TODO: temporary. Once EXCISION_PAIRS exists, the strategy entry must
+        // come from its output -- these variants have not yet been filtered to
+        // pairs that encompass an exon, so they are not excision's answer.
+
+        strategy_files = strategy_files.mix(excision_files)
+
+    }
+
+
     // combine output channels from all edit strategies that ran
     strategy_files.view()
 
@@ -194,9 +232,63 @@ process BASE_EDITS_FIND {
     """
 }
 
-process EXCISIONS_FIND {
+process EXCISION_GENE_BODIES {
     label 'python'
-    label 'process_single'
+    label 'process_low'
+    storeDir(params.gene_bodies_dir)
 
-    
+    input:
+    path gtf_file
+
+    output:
+    path "gene_bodies.tsv", emit: gene_bodies
+
+    script:
+    """
+    extract_gene_bodies.py --gtf_file ${gtf_file}
+    """
+}
+
+process EXCISION_WINDOWS {
+    label 'python'
+    label 'process_low'
+
+    input:
+    tuple val(chrom), path(exon_batch)
+    path gene_bodies
+    path all_genes
+
+    output:
+    tuple val(chrom), path(exon_batch), path("excision_windows.tsv"), emit: windows
+
+    script:
+    def restrict = params.filter_out_nearby_genes ? "--gene_body_file ${gene_bodies}" : ''
+    """
+    find_excision_windows.py --exon_file ${exon_batch} \\
+        --all_genes_file ${all_genes} \\
+        --upstream_excision_dist ${params.upstream_excision_dist} \\
+        --downstream_excision_dist ${params.downstream_excision_dist} \\
+        --output excision_windows.tsv \\
+        ${restrict}
+    """
+}
+
+process EXCISION_FIND {
+    label 'python'
+    label 'process_low'
+
+    input:
+    tuple val(chrom), path(window_file), path(af_file)
+
+    output:
+    path "*.window_vars.tsv", emit: gene_files
+    path "excision_variants_summary.tsv", emit: summary
+
+    script:
+    def top_n = params.top_n_common_snps ? "--top_n_common_snps ${params.top_n_common_snps}" : ''
+    """
+    find_excision_variants.py --window_file ${window_file} --af_file ${af_file} \\
+        --chrom ${chrom} --af_limit ${params.af_limit} ${top_n}
+    """
+
 }
